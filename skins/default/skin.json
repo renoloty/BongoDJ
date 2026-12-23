@@ -1,0 +1,155 @@
+{
+  "canvas": [
+    1600,
+    900
+  ],
+  "deckOnScreen": {
+    "1": "R",
+    "2": "L"
+  },
+  "jogs": {
+    "L": {
+      "cx": 494.5,
+      "cy": 599.5,
+      "rx": 125,
+      "ry": 52,
+      "rot": 0
+    },
+    "R": {
+      "cx": 1035,
+      "cy": 679,
+      "rx": 130,
+      "ry": 58,
+      "rot": 0
+    }
+  },
+  "knobs": {
+    "L": {
+      "filter": [
+        713.9,
+        634.8
+      ],
+      "low": [
+        699.3,
+        669.8
+      ],
+      "mid": [
+        684.6,
+        704.8
+      ],
+      "hi": [
+        670.0,
+        739.9
+      ],
+      "rx": 19,
+      "ry": 14.2
+    },
+    "R": {
+      "filter": [
+        813.2,
+        648.3
+      ],
+      "low": [
+        800.2,
+        683.4
+      ],
+      "mid": [
+        787.1,
+        718.4
+      ],
+      "hi": [
+        774.1,
+        753.5
+      ],
+      "rx": 19,
+      "ry": 14.2
+    }
+  },
+  "faders": {
+    "L": {
+      "from": [
+        734.5,
+        585.5
+      ],
+      "to": [
+        727.6,
+        601.9
+      ]
+    },
+    "R": {
+      "from": [
+        831.6,
+        599.1
+      ],
+      "to": [
+        825.4,
+        615.5
+      ]
+    },
+    "x": {
+      "from": [
+        860.9,
+        581.3
+      ],
+      "to": [
+        721.6,
+        561.6
+      ]
+    }
+  },
+  "paws": {
+    "L": {
+      "knobOffset": {}
+    },
+    "R": {
+      "knobOffset": {}
+    }
+  },
+  "layers": [
+    "@head",
+    "desk",
+    "@moving",
+    "@buttons",
+    "@paws"
+  ],
+  "channelOnScreen": {
+    "1": "R",
+    "2": "L"
+  },
+  "_note": "L/R = screen side. Controller faces the cat: deck/channel 1 = screen R. Mixer column from cat side: crossfader, channel fader, filter, low, mid, hi. Knob paws drawn at MID; dedicated per-knob poses paw_<side>_knob_<band>.png are used when present.",
+  "capDepthScale": 0.75,
+  "head": {
+    "pivot": [
+      800,
+      501
+    ],
+    "nodPx": 6,
+    "tiltDeg": 2.5
+  },
+  "buttons": {
+    "L": {
+      "play": [
+        645,
+        550
+      ],
+      "cue": [
+        611,
+        544
+      ]
+    },
+    "R": {
+      "play": [
+        1187,
+        627
+      ],
+      "cue": [
+        1153,
+        620
+      ]
+    },
+    "r": [
+      14,
+      10
+    ]
+  }
+}

@@ -1,0 +1,62 @@
+{
+  "extends": "default",
+  "title": "Cheems",
+  "files": [
+    "cat_body",
+    "face_idle",
+    "face_blink",
+    "face_vibe",
+    "face_hype",
+    "paw_L_up",
+    "paw_R_up",
+    "paw_L_jog",
+    "paw_R_jog",
+    "paw_L_scratch_a",
+    "paw_R_scratch_a",
+    "paw_L_scratch_b",
+    "paw_R_scratch_b",
+    "paw_L_play",
+    "paw_R_play",
+    "paw_L_cue",
+    "paw_R_cue",
+    "paw_L_knob_a",
+    "paw_R_knob_a",
+    "paw_L_knob_b",
+    "paw_R_knob_b",
+    "paw_L_knob_filter",
+    "paw_R_knob_filter",
+    "paw_L_knob_low",
+    "paw_R_knob_low",
+    "paw_L_knob_mid",
+    "paw_R_knob_mid",
+    "paw_L_knob_hi",
+    "paw_R_knob_hi",
+    "bg_white_sticker"
+  ],
+  "head": {
+    "pivot": [
+      800,
+      501
+    ],
+    "nodPx": 6,
+    "tiltDeg": 2.5,
+    "clip": [
+      [
+        0,
+        -200
+      ],
+      [
+        1600,
+        -200
+      ],
+      [
+        1600,
+        637
+      ],
+      [
+        0,
+        410
+      ]
+    ]
+  }
+}

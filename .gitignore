@@ -1,0 +1,12 @@
+# Build output
+helper/target/
+dist/
+
+# Internal notes, old drafts and recordings
+/what I did/
+/fixtures/
+/HANDOFF.md
+/PLAN.md
+
+__pycache__/
+*.log
