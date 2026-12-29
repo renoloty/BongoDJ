@@ -39,7 +39,14 @@ pub const FULL_CANVAS: &[&str] = &[
     "face_hype",
 ];
 
-pub const MOVING: &[&str] = &["jog_platter", "knob_cap", "fader_cap", "xfader_cap", "btn_glow"];
+pub const MOVING: &[&str] = &[
+    "jog_platter",
+    "knob_cap",
+    "fader_cap",
+    "xfader_cap",
+    "btn_glow",
+    "pad_glow",
+];
 
 pub const PAW_SIDES: &[&str] = &["L", "R"];
 
@@ -58,6 +65,15 @@ pub const PAW_POSES: &[&str] = &[
     "knob_hi",
     "fader",
     "xfader",
+    // WP14: one pose per pad (CONTRACTS §8); optional like the others.
+    "pad_1",
+    "pad_2",
+    "pad_3",
+    "pad_4",
+    "pad_5",
+    "pad_6",
+    "pad_7",
+    "pad_8",
 ];
 
 pub fn known_asset_names() -> Vec<String> {
@@ -429,4 +445,81 @@ impl SkinManager {
 #[cfg(test)]
 pub fn test_model(raw: &Value) -> SkinModel {
     parse_skin_model(raw)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn known_assets_include_pad_poses_and_glow() {
+        let names = known_asset_names();
+        assert!(names.iter().any(|n| n == "pad_glow"));
+        for side in ["L", "R"] {
+            for pad in 1..=8 {
+                let want = format!("paw_{side}_pad_{pad}");
+                assert!(names.iter().any(|n| n == &want), "missing {want}");
+            }
+        }
+    }
+
+    #[test]
+    fn extending_skin_resolves_pad_images_by_files() {
+        let path_of = |entries: &[(String, String)], want: &str| {
+            entries.iter().find(|(name, _)| name == want).map(|(_, path)| path.clone())
+        };
+
+        let without = serde_json::json!({"extends": "default", "files": ["cat_body"]});
+        let entries = asset_entries("miku", &without);
+        for name in ["pad_glow", "paw_L_pad_1", "paw_R_pad_8"] {
+            assert_eq!(path_of(&entries, name), Some(format!("skins/default/{name}.png")));
+        }
+
+        let with = serde_json::json!({
+            "extends": "default",
+            "files": ["cat_body", "pad_glow", "paw_L_pad_1", "paw_R_pad_8"]
+        });
+        let entries = asset_entries("miku", &with);
+        for name in ["pad_glow", "paw_L_pad_1", "paw_R_pad_8"] {
+            assert_eq!(path_of(&entries, name), Some(format!("skins/miku/{name}.png")));
+        }
+        assert_eq!(
+            path_of(&entries, "paw_L_pad_2"),
+            Some("skins/default/paw_L_pad_2.png".to_owned())
+        );
+    }
+
+    #[test]
+    fn skin_without_pad_art_still_loads() {
+        let root = std::env::temp_dir().join(format!("bongodj-nopad-{}", std::process::id()));
+        let dir = root.join("skins").join("default");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("skin.json"), br#"{"canvas":[1600,900]}"#).unwrap();
+        image::RgbaImage::new(4, 4).save(dir.join("deck_base.png")).unwrap();
+
+        let loaded = load_skin_worker(AssetSource::Disk(root.clone()), Skin::Default, 1);
+        let _ = std::fs::remove_dir_all(&root);
+        let names: Vec<String> = loaded.expect("skin loads").images.into_iter().map(|i| i.name).collect();
+        assert_eq!(names, ["deck_base"]);
+    }
+
+    #[test]
+    fn asset_entries_handle_skin_with_and_without_pads() {
+        let without: Value = serde_json::json!({"canvas": [1600, 900]});
+        let entries = asset_entries("default", &without);
+        assert!(entries.iter().any(|(name, path)| name == "pad_glow" && path == "skins/default/pad_glow.png"));
+        assert!(entries.iter().any(|(name, path)| name == "paw_L_pad_3" && path == "skins/default/paw_L_pad_3.png"));
+
+        let with: Value = serde_json::json!({
+            "canvas": [1600, 900],
+            "pads": {"L": {"1": [552, 564]}, "R": {"8": [986, 598]}, "size": [32, 18]}
+        });
+        let entries = asset_entries("miku", &with);
+        assert!(entries.iter().any(|(name, _)| name == "paw_R_pad_8"));
+        let model = test_model(&with);
+        let pads = model.pads.expect("pads parsed");
+        assert_eq!(pads.pos[0][0], Some([552.0, 564.0]));
+        assert_eq!(pads.pos[1][7], Some([986.0, 598.0]));
+        assert!(test_model(&without).pads.is_none());
+    }
 }

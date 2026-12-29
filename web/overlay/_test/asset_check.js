@@ -26,6 +26,7 @@ function arg(name, fallback) {
 const BASE = arg('--base', 'http://127.0.0.1:7777');
 const SKIN = arg('--skin', 'default');
 const REQUIRE_WP9 = arg('--require-wp9', '0') === '1';
+const REQUIRE_WP14 = arg('--require-wp14', '0') === '1';
 
 const failures = [];
 const checked = new Set();
@@ -216,14 +217,39 @@ async function main() {
     }
   }
 
+  /* WP14 package: all pad positions, and own pad art with own paws ---- */
+  if (REQUIRE_WP14) {
+    const pads = (mergedSkinJson && mergedSkinJson.pads) || {};
+    for (const side of ['L', 'R']) {
+      const bad = [];
+      for (let n = 1; n <= 8; n += 1) {
+        const pos = pads[side] && pads[side][String(n)];
+        if (!Array.isArray(pos) || pos.length !== 2 || !pos.every(Number.isFinite)) bad.push(n);
+      }
+      if (bad.length) fail(`skin.json pads.${side} missing/invalid key(s): ${bad.join(', ')}`);
+      else ok(`skin.json pads.${side} has keys 1..8`);
+    }
+    const files = skinJson && Array.isArray(skinJson.files) ? skinJson.files : [];
+    if (skinJson && skinJson.extends === 'default' && files.some((n) => String(n).startsWith('paw_'))) {
+      const lacking = [];
+      for (const side of ['L', 'R']) {
+        for (let n = 1; n <= 8; n += 1) {
+          if (!files.includes(`paw_${side}_pad_${n}`)) lacking.push(`paw_${side}_pad_${n}`);
+        }
+      }
+      if (lacking.length) fail(`${SKIN} has its own paws but "files" lacks: ${lacking.join(', ')}`);
+      else ok(`${SKIN} "files" lists all 16 pad paws`);
+    }
+  }
+
   /* 4. every asset from the renderer manifest ------------------------- */
   const assets = BongoAssets.list(SKIN, skinJson);
   ok(`asset manifest lists ${assets.length} skin images`);
 
   const wp9Assets = new Set(['cat_body', 'desk', 'btn_glow', 'paw_L_play', 'paw_L_cue', 'paw_R_play', 'paw_R_cue']);
-  // WP9 images are optional by contract (old skins must keep working).
-  // Pass --require-wp9 1 when validating the complete WP9 art package.
-  // A file explicitly declared in a child skin's `files` is never optional.
+  // WP9/WP14 images are optional by contract (old skins must keep working).
+  // Pass --require-wp9 1 / --require-wp14 1 when validating the complete art
+  // package. A file explicitly declared in a child skin's `files` is never optional.
   const declaredFiles = new Set(
     skinJson && Array.isArray(skinJson.files) ? skinJson.files.filter((n) => typeof n === 'string') : []
   );
@@ -233,7 +259,10 @@ async function main() {
       fail(`manifest asset is not absolute: ${entry.url}`);
       continue;
     }
-    const allowMissing = wp9Assets.has(entry.name) && !REQUIRE_WP9 && !declaredFiles.has(entry.name);
+    const optional =
+      (wp9Assets.has(entry.name) && !REQUIRE_WP9) ||
+      (BongoAssets.isOptionalAsset(entry.name) && !REQUIRE_WP14);
+    const allowMissing = optional && !declaredFiles.has(entry.name);
     const got = await checkUrl(resolveUrl(entry.url), entry.file, 'image/png', allowMissing);
     if (!got) continue;
     const sig = got.buf.subarray(0, 8);

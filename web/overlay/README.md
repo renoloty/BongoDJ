@@ -44,7 +44,8 @@ Mọi asset dùng đường dẫn tuyệt đối (`/web/overlay/...`, `/skins/..
 
 - Canvas nội bộ 1600×900, co theo cửa sổ, giữ tỉ lệ (letterbox trong suốt).
 - Thứ tự layer lấy từ `skin.json`: `deck_base` → `@moving` → `@face` → `@paws`
-  (mặc định cũng đúng thứ tự này).
+  (skin WP9 dùng `@head` → `desk` → `@moving` → `@buttons` → `@paws`). Nền trắng
+  (`bg_white_<style>`) vẽ trước mọi layer khi bật.
 - Jog: `translate(cx,cy) → rotate(rot) → scale(rx/200, ry/200) → rotate(angle) → jog_platter`.
   Mỗi event `jog_N` rel: `angle += v * 0.06`; thêm quán tính nhẹ sau khi event ngừng.
 - Knob EQ: `angle = (v − 0.5) × 270°`, cùng kiểu ép elip với jog (`rx`,`ry` trong skin).
@@ -54,6 +55,14 @@ Mọi asset dùng đường dẫn tuyệt đối (`/web/overlay/...`, `/skins/..
 - Mặt: `idle` mặc định; `blink` 120 ms ngẫu nhiên 2.5–6 s; `hype` khi scratch hoặc 1.5 s
   sau `fx_on`; `vibe` khi có `play_N` trong 30 s và không chạm control nào > 3 s.
 - Thiếu ảnh chân: `scratch_* → jog → up`; nếu `skin.mirrorPaws` thì lật gương từ bên kia.
+  Riêng `play`, `cue` và `pad_1..pad_8` **không fallback**: thiếu ảnh thì giữ nguyên chân
+  đang vẽ trước đó (pose cũ), không nhảy về jog/up.
+- Nút Play/Cue sáng bằng `btn_glow` tại `skin.buttons`; mỗi pad đang giữ sáng bằng
+  `pad_glow` tại `skin.pads[side][n]` (layer `@buttons`). Thiếu `pads`/`pad_glow`
+  thì không vẽ sáng, không lỗi. `buttonGlow` dựng lại từ snapshot nên pad đang giữ
+  trong snapshot cũng sáng. Đèn nút tắt sau tối đa 60 s nếu mất event nhả.
+- Ảnh `pad_glow` và `paw_*_pad_*` là tuỳ chọn (`isOptionalAsset` trong `assets.js`):
+  thiếu thì skin vẫn tải. Ảnh bắt buộc khác thiếu thì skin nhân vật không tải.
 
 ## Logic chân (`paw.js`)
 
@@ -65,8 +74,12 @@ Mọi asset dùng đường dẫn tuyệt đối (`/web/overlay/...`, `/skins/..
 - `jog_N` không chạm, `jog_edge_N` → `jog`.
 - `eq_hi/mid/low`, `trim`, `filter` → `knob_a/knob_b`, đổi frame khi |Δv| > 0.02.
   Pose vẽ tại MID; `eq_hi` dùng offset `hi`, `eq_low`/`trim`/`filter` dùng offset `low`.
-- `vol_N` → `fader`, `xfader` → `xfader`; các nút/pad/tempo/load/fx/browse → `jog`
-  (bảng `CONTROL_TABLE` ở đầu `paw.js` để sau này thêm pose).
+- `pad_N_M` (N = deck 1|2, M = 1..8) → pose động `pad_<M>` trên chân của deck đó
+  (`deckOnScreen`: deck 1 = R, deck 2 = L). Nhiều pad giữ cùng lúc: tất cả đều sáng,
+  chân vẽ pad bấm sau cùng (nhả nút cũ không kéo chân về nó). Pad nhả vẫn giữ tối
+  thiểu 80 ms như nút.
+- `xfader`, `vol_N`, tempo/load/fx/browse... bị bỏ qua (bảng `CONTROL_TABLE` ở đầu
+  `paw.js` chỉ gồm jog, Play, Cue, pad, EQ và filter).
 - Giữ: nút/touch đến khi nhả (tối thiểu 80 ms); abs/rel 250 ms sau event cuối.
   Ưu tiên: jog touch > nút đang giữ > abs/rel vừa động.
 
@@ -80,9 +93,10 @@ node web/overlay/_test/logic_test.js
 node web/overlay/_test/asset_check.js --base http://127.0.0.1:7788
 ```
 
-`logic_test.js` chạy 67 assert (scratch R, EQ hi L kèm offset, xfader chân rảnh,
-xfader hết 250 ms, ưu tiên jog touch, map control, reset). `asset_check.js` phải in
-`RESULT: PASS` và liệt kê đủ 25 ảnh skin + JS/CSS/skin.json.
+`logic_test.js` kiểm tra máy trạng thái chân (scratch, EQ kèm offset, Play/Cue/pad,
+ưu tiên jog touch, giữ/nhả tối thiểu 80 ms, map control, reset, bob, nền trắng, skin).
+`asset_check.js` (cần helper đang chạy và ảnh skin) phải in `RESULT: PASS` và liệt kê
+đủ ảnh skin + JS/CSS/skin.json; ảnh WP9/WP14 là tuỳ chọn trừ khi bật cờ yêu cầu.
 
 ## Ghi chú
 

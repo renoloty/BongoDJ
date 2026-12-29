@@ -271,6 +271,8 @@ fn control_info(base: &str) -> Option<ControlInfo> {
     match base {
         "play" => Some(ControlInfo { owner: Owner::Deck, pose: "play", offset: None }),
         "cue" => Some(ControlInfo { owner: Owner::Deck, pose: "cue", offset: None }),
+        // Pad poses are dynamic: `pad_N_M` becomes pose `pad_<M>`.
+        "pad" => Some(ControlInfo { owner: Owner::Deck, pose: "pad", offset: None }),
         "jog_touch" => Some(ControlInfo { owner: Owner::Deck, pose: "jog", offset: None }),
         "jog" => Some(ControlInfo { owner: Owner::Deck, pose: "jog", offset: None }),
         "jog_edge" => Some(ControlInfo { owner: Owner::Deck, pose: "jog", offset: None }),
@@ -287,10 +289,27 @@ struct ParsedControl {
     id: String,
     base: String,
     deck: Option<char>,
+    pad: Option<u8>,
 }
 
 fn parse_control(id: &str) -> Option<ParsedControl> {
     if id.is_empty() {
+        return None;
+    }
+    if let Some(rest) = id.strip_prefix("pad_") {
+        let bytes = rest.as_bytes();
+        if bytes.len() == 3
+            && (bytes[0] == b'1' || bytes[0] == b'2')
+            && bytes[1] == b'_'
+            && (b'1'..=b'8').contains(&bytes[2])
+        {
+            return Some(ParsedControl {
+                id: id.to_owned(),
+                base: "pad".to_owned(),
+                deck: Some(bytes[0] as char),
+                pad: Some(bytes[2] - b'0'),
+            });
+        }
         return None;
     }
     if id.len() > 2 {
@@ -300,6 +319,7 @@ fn parse_control(id: &str) -> Option<ParsedControl> {
                 id: id.to_owned(),
                 base: base.to_owned(),
                 deck: tail.chars().nth(1),
+                pad: None,
             });
         }
     }
@@ -308,9 +328,18 @@ fn parse_control(id: &str) -> Option<ParsedControl> {
             id: id.to_owned(),
             base: id.to_owned(),
             deck: None,
+            pad: None,
         });
     }
     None
+}
+
+fn control_pose(parsed: &ParsedControl, info: ControlInfo) -> String {
+    if info.pose == "pad" {
+        format!("pad_{}", parsed.pad.unwrap_or(1))
+    } else {
+        info.pose.to_owned()
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -513,7 +542,7 @@ impl PawState {
         PawRecord {
             id: parsed.id.clone(),
             kind: kind.to_owned(),
-            pose: info.pose.to_owned(),
+            pose: control_pose(parsed, info),
             offset: info.offset.map(str::to_owned),
             down: false,
             press_at: now,
@@ -559,17 +588,18 @@ impl PawState {
                 rec.last_at = t;
                 rec.seq = seq;
                 rec.value = value;
-                rec.pose = info.pose.to_owned();
+                rec.pose = control_pose(&parsed, info);
                 rec.offset = info.offset.map(str::to_owned);
                 rec.alt = false;
                 rec.scratch = None;
                 self.paws[side].records.insert(id.to_owned(), rec);
             } else if let Some(mut rec) = existing {
                 if rec.kind == kind {
+                    // A release keeps the press `seq` (see paw.js): an older
+                    // button must not pull the paw back from a newer one.
                     rec.down = false;
                     rec.value = value;
                     rec.last_at = t;
-                    rec.seq = seq;
                     rec.scratch = None;
                     rec.expiry = t.max(rec.press_at + MIN_BTN_HOLD_MS);
                     self.paws[side].records.insert(id.to_owned(), rec);
@@ -593,7 +623,7 @@ impl PawState {
             rec.last_at = t;
             rec.seq = seq;
             rec.expiry = t + AXIS_HOLD_MS;
-            rec.pose = info.pose.to_owned();
+            rec.pose = control_pose(&parsed, info);
             rec.offset = info.offset.map(str::to_owned);
             self.paws[side].records.insert(id.to_owned(), rec);
             return Some(side);
@@ -631,7 +661,7 @@ impl PawState {
         rec.last_at = t;
         rec.seq = seq;
         rec.expiry = t + AXIS_HOLD_MS;
-        rec.pose = info.pose.to_owned();
+        rec.pose = control_pose(&parsed, info);
         rec.offset = info.offset.map(str::to_owned);
         self.paws[side].records.insert(id.to_owned(), rec);
         Some(side)
@@ -660,6 +690,16 @@ pub fn asset_chain(pose: &str) -> &'static [&'static str] {
         "scratch_b" => &["scratch_b", "jog", "up"],
         "play" => &["play"],
         "cue" => &["cue"],
+        // Pad poses have no fallback either (CONTRACTS §8): missing art keeps
+        // the previous paw pose while the pad still lights.
+        "pad_1" => &["pad_1"],
+        "pad_2" => &["pad_2"],
+        "pad_3" => &["pad_3"],
+        "pad_4" => &["pad_4"],
+        "pad_5" => &["pad_5"],
+        "pad_6" => &["pad_6"],
+        "pad_7" => &["pad_7"],
+        "pad_8" => &["pad_8"],
         "up" => &["up"],
         "jog" => &["jog", "up"],
         "knob_a" => &["knob_a", "up"],
@@ -695,10 +735,17 @@ pub struct JogSpec {
     pub rot: f32,
 }
 
+// Knob slots, shared by the skin parser and the value routing so that each
+// control turns the knob drawn at its own skin position.
+const KNOB_FILTER: usize = 0;
+const KNOB_LOW: usize = 1;
+const KNOB_MID: usize = 2;
+const KNOB_HI: usize = 3;
+
 #[derive(Clone, Debug, Default)]
 pub struct KnobSide {
     pub rx: Option<f32>,
-    pub bands: [Option<[f32; 2]>; 4], // filter, low, mid, hi
+    pub bands: [Option<[f32; 2]>; 4], // indexed by KNOB_*
 }
 
 #[derive(Clone, Debug)]
@@ -714,6 +761,22 @@ pub struct ButtonSpec {
 }
 
 #[derive(Clone, Debug)]
+pub struct PadsSpec {
+    /// Pad centres per screen side (L = 0, R = 1), pads 1..8 at index 0..8.
+    pub pos: [[Option<[f32; 2]>; 8]; 2],
+    pub size: [f32; 2],
+}
+
+impl Default for PadsSpec {
+    fn default() -> Self {
+        Self {
+            pos: [[None; 8]; 2],
+            size: [32.0, 18.0],
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
 pub struct SkinModel {
     pub canvas: [f32; 2],
     pub deck_on_screen: [usize; 2],
@@ -726,6 +789,7 @@ pub struct SkinModel {
     pub layers: Vec<String>,
     pub head: Option<HeadSpec>,
     pub buttons: [Option<ButtonSpec>; 2],
+    pub pads: Option<PadsSpec>,
     pub mirror_paws: bool,
     pub pixelated: bool,
 }
@@ -749,6 +813,7 @@ impl Default for SkinModel {
             ],
             head: None,
             buttons: [None, None],
+            pads: None,
             mirror_paws: false,
             pixelated: false,
         }
@@ -860,7 +925,7 @@ pub fn parse_skin_model(merged: &Value) -> SkinModel {
                 rx: num(spec.get("rx")).filter(|v| *v != 0.0).map(|v| v as f32),
                 ..Default::default()
             };
-            for (band, index) in [("filter", 0usize), ("low", 1), ("mid", 2), ("hi", 3)] {
+            for (band, index) in [("filter", KNOB_FILTER), ("low", KNOB_LOW), ("mid", KNOB_MID), ("hi", KNOB_HI)] {
                 side_spec.bands[index] = pair(spec.get(band));
             }
             model.knobs[side] = Some(side_spec);
@@ -910,7 +975,45 @@ pub fn parse_skin_model(merged: &Value) -> SkinModel {
             }
         }
     }
+    model.pads = parse_pads(obj.get("pads"));
     model
+}
+
+/// Parse the optional `pads` block (CONTRACTS §8). Any malformed part is
+/// ignored: a skin without `pads` simply keeps no pad positions.
+fn parse_pads(value: Option<&Value>) -> Option<PadsSpec> {
+    let obj = value?.as_object()?;
+    let mut spec = PadsSpec::default();
+    if let Some(size) = pair(obj.get("size")) {
+        if size[0] > 0.0 && size[1] > 0.0 {
+            spec.size = size;
+        }
+    }
+    for (key, value) in obj {
+        let Some(side) = side_index(key) else { continue };
+        let Some(map) = value.as_object() else { continue };
+        for (pad_key, pos_value) in map {
+            let Some(index) = pad_index(pad_key) else { continue };
+            if let Some(pos) = pair(Some(pos_value)) {
+                spec.pos[side][index] = Some(pos);
+            }
+        }
+    }
+    Some(spec)
+}
+
+fn pad_index(key: &str) -> Option<usize> {
+    match key {
+        "1" => Some(0),
+        "2" => Some(1),
+        "3" => Some(2),
+        "4" => Some(3),
+        "5" => Some(4),
+        "6" => Some(5),
+        "7" => Some(6),
+        "8" => Some(7),
+        _ => None,
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1085,6 +1188,9 @@ struct Ease {
     tgt: f64,
 }
 
+/// Radians per jog rel tick (same as overlay.js).
+const ANGLE_PER_TICK: f64 = 0.06;
+
 #[derive(Clone)]
 struct JogSpin {
     angle: f64,
@@ -1097,6 +1203,15 @@ struct ButtonGlow {
     down: bool,
     press_at: f64,
     until: f64,
+}
+
+/// Same safety net as the paws: a lost release stops glowing eventually.
+fn glow_live(item: &ButtonGlow, now: f64) -> bool {
+    if item.down {
+        now - item.press_at <= MAX_PRESS_MS
+    } else {
+        now < item.until
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -1186,13 +1301,13 @@ impl PreviewState {
     fn route_value(&mut self, id: &str, raw: f64, instant: bool) {
         let v = if raw.is_finite() { js_clamp(raw, 0.0, 1.0) } else { 0.0 };
         if let Some(deck) = suffix_deck(id, "eq_hi") {
-            set_ease(&mut self.knob[self.channel_side(deck)][1], v, instant);
+            set_ease(&mut self.knob[self.channel_side(deck)][KNOB_HI], v, instant);
         } else if let Some(deck) = suffix_deck(id, "eq_mid") {
-            set_ease(&mut self.knob[self.channel_side(deck)][2], v, instant);
+            set_ease(&mut self.knob[self.channel_side(deck)][KNOB_MID], v, instant);
         } else if let Some(deck) = suffix_deck(id, "eq_low") {
-            set_ease(&mut self.knob[self.channel_side(deck)][3], v, instant);
+            set_ease(&mut self.knob[self.channel_side(deck)][KNOB_LOW], v, instant);
         } else if let Some(deck) = suffix_deck(id, "filter") {
-            set_ease(&mut self.knob[self.channel_side(deck)][0], v, instant);
+            set_ease(&mut self.knob[self.channel_side(deck)][KNOB_FILTER], v, instant);
         } else if let Some(deck) = suffix_deck(id, "vol") {
             set_ease(&mut self.fader[self.channel_side(deck)][0], v, instant);
         } else if id == "xfader" {
@@ -1203,20 +1318,23 @@ impl PreviewState {
     fn rotate_jog(&mut self, deck: char, v: f64, now: f64) {
         let side = self.deck_side(deck);
         let j = &mut self.jog[side];
-        j.angle += v * 0.06;
+        let delta = v * ANGLE_PER_TICK;
+        j.angle += delta;
         if j.angle.abs() > 1_000_000.0 {
             j.angle %= std::f64::consts::PI * 2.0;
         }
         let last = if j.last_at > 0.0 { j.last_at } else { now - 16.0 };
         let dt = (now - last).max(8.0);
-        let inst = v / (dt / 1000.0);
+        let inst = delta / (dt / 1000.0);
         let inst = js_clamp(inst, -60.0, 60.0);
         j.omega = j.omega * 0.6 + inst * 0.4;
         j.last_at = now;
     }
 
     fn set_button_glow(&mut self, id: &str, value: f64, now: f64) {
-        let Some((kind, deck)) = split_play_cue(id) else { return };
+        if !is_glow_control(id) {
+            return;
+        }
         let down = value >= 0.5;
         let key = id.to_owned();
         if down {
@@ -1225,16 +1343,13 @@ impl PreviewState {
                 press_at: now,
                 until: f64::INFINITY,
             });
-            if !item.down {
-                item.press_at = now;
-            }
+            item.press_at = now;
             item.down = true;
             item.until = f64::INFINITY;
         } else if let Some(item) = self.button_glow.get_mut(&key) {
             item.down = false;
             item.until = now.max(item.press_at + MIN_BTN_HOLD_MS);
         }
-        let _ = (kind, deck);
     }
 
     pub fn handle_message(&mut self, value: &Value, now: f64) {
@@ -1382,14 +1497,19 @@ fn suffix_deck(id: &str, prefix: &str) -> Option<char> {
     }
 }
 
-fn split_play_cue(id: &str) -> Option<(&str, char)> {
-    if let Some(deck) = suffix_deck(id, "play") {
-        Some(("play", deck))
-    } else if let Some(deck) = suffix_deck(id, "cue") {
-        Some(("cue", deck))
-    } else {
-        None
+/// Controls that light a sprite in the `@buttons` layer: Play/Cue buttons
+/// and the 8 pads of each deck.
+fn is_glow_control(id: &str) -> bool {
+    match parse_control(id) {
+        Some(parsed) => matches!(parsed.base.as_str(), "play" | "cue" | "pad"),
+        None => false,
     }
+}
+
+/// Play/Cue and pad poses keep the previous paw when their art is absent
+/// instead of falling back to jog/up.
+fn holds_pose_on_missing_art(pose: &str) -> bool {
+    pose == "play" || pose == "cue" || pose.starts_with("pad_")
 }
 
 // ---------------------------------------------------------------------------
@@ -1616,17 +1736,43 @@ impl PreviewState {
     }
 
     fn draw_buttons(&self, painter: &Painter, map: &CanvasMap, model: &SkinModel, images: &HashMap<String, SkinTex>, now: f64) {
-        let Some(glow) = images.get("btn_glow") else { return };
-        let w = glow.logical[0] as f64;
-        let h = glow.logical[1] as f64;
+        if let Some(glow) = images.get("btn_glow") {
+            let w = glow.logical[0] as f64;
+            let h = glow.logical[1] as f64;
+            for side in 0..2 {
+                let Some(spec) = &model.buttons[side] else { continue };
+                let deck = if model.deck_on_screen[0] == side { '1' } else { '2' };
+                for (kind, pos) in [("play", spec.play), ("cue", spec.cue)] {
+                    let Some(pos) = pos else { continue };
+                    let key = format!("{kind}_{deck}");
+                    let Some(item) = self.button_glow.get(&key) else { continue };
+                    if !glow_live(item, now) {
+                        continue;
+                    }
+                    draw_image_at(
+                        painter,
+                        map,
+                        pos[0] as f64 - w / 2.0,
+                        pos[1] as f64 - h / 2.0,
+                        glow,
+                        false,
+                    );
+                }
+            }
+        }
+        // Pads are optional: without `pads` or `pad_glow` nothing is drawn.
+        let (Some(pad_glow), Some(pads)) = (images.get("pad_glow"), model.pads.as_ref()) else {
+            return;
+        };
+        let w = pad_glow.logical[0] as f64;
+        let h = pad_glow.logical[1] as f64;
         for side in 0..2 {
-            let Some(spec) = &model.buttons[side] else { continue };
             let deck = if model.deck_on_screen[0] == side { '1' } else { '2' };
-            for (kind, pos) in [("play", spec.play), ("cue", spec.cue)] {
+            for (index, pos) in pads.pos[side].iter().enumerate() {
                 let Some(pos) = pos else { continue };
-                let key = format!("{kind}_{deck}");
+                let key = format!("pad_{}_{}", deck, index + 1);
                 let Some(item) = self.button_glow.get(&key) else { continue };
-                if !item.down && now >= item.until {
+                if !glow_live(item, now) {
                     continue;
                 }
                 draw_image_at(
@@ -1634,7 +1780,7 @@ impl PreviewState {
                     map,
                     pos[0] as f64 - w / 2.0,
                     pos[1] as f64 - h / 2.0,
-                    glow,
+                    pad_glow,
                     false,
                 );
             }
@@ -1646,7 +1792,7 @@ impl PreviewState {
             let pose = self.paws.pose_for(side, now);
             let mut resolved: Option<(String, bool)> = resolve_paw(images, side, &pose.pose);
             let mut held_fallback = false;
-            if resolved.is_none() && (pose.pose == "play" || pose.pose == "cue") {
+            if resolved.is_none() && holds_pose_on_missing_art(&pose.pose) {
                 if let Some(last) = self.last_paw[side].clone() {
                     resolved = Some((last.name.clone(), last.mirror));
                 } else {
@@ -2005,5 +2151,230 @@ mod tests {
         // Asset fallback chains.
         assert_eq!(asset_chain("scratch_b"), &["scratch_b", "jog", "up"]);
         assert_eq!(asset_chain("play"), &["play"]);
+    }
+
+    #[test]
+    fn pad_controls_cover_eight_pads_on_both_decks() {
+        let mut paws = PawState::new([1, 0], [1, 0]);
+        for deck in 1..=2 {
+            let side = if deck == 1 { 1 } else { 0 };
+            for pad in 1..=8 {
+                let id = format!("pad_{deck}_{pad}");
+                let down_at = 100.0 + (deck as f64) * 1000.0 + (pad as f64) * 100.0;
+                assert_eq!(paws.apply(&id, "btn", 1.0, down_at), Some(side), "{id}");
+                let pose = paws.pose_for(side, down_at);
+                assert_eq!(pose.pose, format!("pad_{pad}"), "{id}");
+                assert_eq!(pose.control.as_deref(), Some(id.as_str()));
+                // Release: the pose is held for at least 80 ms after the press.
+                paws.apply(&id, "btn", 0.0, down_at + 10.0);
+                assert_eq!(paws.pose_for(side, down_at + 79.0).pose, format!("pad_{pad}"));
+                assert_eq!(paws.pose_for(side, down_at + 81.0).pose, "up");
+            }
+        }
+        // Out-of-range pad ids are not controls.
+        assert_eq!(paws.apply("pad_1_0", "btn", 1.0, 9000.0), None);
+        assert_eq!(paws.apply("pad_1_9", "btn", 1.0, 9000.0), None);
+        assert_eq!(paws.apply("pad_3_1", "btn", 1.0, 9000.0), None);
+        // Pad poses deliberately have no fallback asset.
+        for pad in 1..=8 {
+            let pose = format!("pad_{pad}");
+            let expected = [pose.as_str()];
+            assert_eq!(asset_chain(&pose), &expected[..]);
+        }
+    }
+
+    #[test]
+    fn held_pads_fall_back_to_earlier_pad_on_release() {
+        let mut paws = PawState::new([1, 0], [1, 0]);
+        assert_eq!(paws.apply("pad_1_2", "btn", 1.0, 1000.0), Some(1));
+        assert_eq!(paws.apply("pad_1_7", "btn", 1.0, 1100.0), Some(1));
+        assert_eq!(paws.pose_for(1, 1100.0).pose, "pad_7");
+        // Both pads stay held; the most recently pressed one drives the paw.
+        paws.apply("pad_1_2", "btn", 1.0, 1200.0);
+        assert_eq!(paws.pose_for(1, 1200.0).pose, "pad_2");
+        // Releasing pad 2 keeps it visible for 80 ms, then pad 7 shows again.
+        paws.apply("pad_1_2", "btn", 0.0, 1250.0);
+        assert_eq!(paws.pose_for(1, 1279.0).pose, "pad_2");
+        assert_eq!(paws.pose_for(1, 1281.0).pose, "pad_7");
+        // Pad 7 had been held long enough, so its release lifts immediately.
+        paws.apply("pad_1_7", "btn", 0.0, 1400.0);
+        assert_eq!(paws.pose_for(1, 1400.0).pose, "up");
+        // A quick tap of pad 8 still shows its pose for at least 80 ms.
+        paws.apply("pad_1_8", "btn", 1.0, 1500.0);
+        paws.apply("pad_1_8", "btn", 0.0, 1510.0);
+        assert_eq!(paws.pose_for(1, 1579.0).pose, "pad_8");
+        assert_eq!(paws.pose_for(1, 1581.0).pose, "up");
+    }
+
+    #[test]
+    fn jog_touch_beats_held_pad() {
+        let mut paws = PawState::new([1, 0], [1, 0]);
+        paws.apply("pad_1_4", "btn", 1.0, 1000.0);
+        assert_eq!(paws.pose_for(1, 1000.0).pose, "pad_4");
+        paws.apply("jog_touch_1", "touch", 1.0, 1050.0);
+        assert_eq!(paws.pose_for(1, 1050.0).pose, "jog");
+        paws.apply("jog_1", "rel", 2.0, 1060.0);
+        assert_eq!(paws.pose_for(1, 1060.0).pose, "scratch_a");
+        // The pad is still held underneath: once the touch has been released
+        // (and its 80 ms hold elapsed), the paw returns to the pad pose.
+        paws.apply("jog_touch_1", "touch", 0.0, 1070.0);
+        assert_eq!(paws.pose_for(1, 1129.0).pose, "jog");
+        assert_eq!(paws.pose_for(1, 1131.0).pose, "pad_4");
+    }
+
+    #[test]
+    fn pad_glow_lights_every_held_pad_and_snapshot_restores_it() {
+        let mut state = PreviewState::new(HeadMode::Off);
+        let ev = |id: &str, v: f64| serde_json::json!({"type": "ev", "id": id, "kind": "btn", "v": v});
+        state.handle_message(&ev("pad_1_1", 1.0), 1000.0);
+        state.handle_message(&ev("pad_1_5", 1.0), 1100.0);
+        assert!(state.button_glow["pad_1_1"].down);
+        assert!(state.button_glow["pad_1_5"].down);
+        // Release pad 1_5 (pressed at 1100): its glow stays until 1180.
+        state.handle_message(&ev("pad_1_5", 0.0), 1120.0);
+        let item = &state.button_glow["pad_1_5"];
+        assert!(!item.down);
+        assert_eq!(item.until, 1180.0);
+        assert!(state.button_glow["pad_1_1"].down);
+        // Snapshot with a held pad lights it too (old glow map is replaced).
+        let snapshot = serde_json::json!({"type": "snapshot", "controls": {"pad_2_3": 1.0}});
+        state.handle_message(&snapshot, 2000.0);
+        assert!(state.button_glow["pad_2_3"].down);
+        assert!(!state.button_glow.contains_key("pad_1_5"));
+        // Other controls never create a glow entry.
+        state.handle_message(&ev("eq_hi_1", 1.0), 2010.0);
+        assert!(!state.button_glow.contains_key("eq_hi_1"));
+    }
+
+    #[test]
+    fn releasing_an_older_button_keeps_the_newer_one() {
+        let mut paws = PawState::new([1, 0], [1, 0]);
+        paws.apply("pad_1_2", "btn", 1.0, 1000.0);
+        paws.apply("pad_1_5", "btn", 1.0, 1010.0);
+        paws.apply("pad_1_2", "btn", 0.0, 1020.0);
+        assert_eq!(paws.pose_for(1, 1020.0).pose, "pad_5");
+        assert_eq!(paws.pose_for(1, 2000.0).pose, "pad_5");
+
+        paws.apply("play_2", "btn", 1.0, 3000.0);
+        paws.apply("cue_2", "btn", 1.0, 3010.0);
+        paws.apply("play_2", "btn", 0.0, 3020.0);
+        assert_eq!(paws.pose_for(0, 3020.0).pose, "cue");
+
+        // A released touch keeps its 80 ms tail, then the newer pad shows.
+        paws.apply("jog_touch_2", "touch", 1.0, 4000.0);
+        paws.apply("pad_2_3", "btn", 1.0, 4010.0);
+        paws.apply("jog_touch_2", "touch", 0.0, 4020.0);
+        assert_eq!(paws.pose_for(0, 4079.0).pose, "jog");
+        assert_eq!(paws.pose_for(0, 4081.0).pose, "pad_3");
+    }
+
+    #[test]
+    fn glow_expires_after_max_press_when_release_is_lost() {
+        let mut state = PreviewState::new(HeadMode::Off);
+        let ev = |id: &str, v: f64| serde_json::json!({"type": "ev", "id": id, "kind": "btn", "v": v});
+        state.handle_message(&ev("pad_1_1", 1.0), 1000.0);
+        state.handle_message(&ev("play_2", 1.0), 1000.0);
+        for id in ["pad_1_1", "play_2"] {
+            assert!(glow_live(&state.button_glow[id], 1000.0 + MAX_PRESS_MS));
+            assert!(!glow_live(&state.button_glow[id], 1001.0 + MAX_PRESS_MS));
+        }
+        // A new press relights it; a quick tap still glows for 80 ms.
+        state.handle_message(&ev("pad_1_1", 1.0), 70_000.0);
+        assert!(glow_live(&state.button_glow["pad_1_1"], 70_000.0));
+        state.handle_message(&ev("pad_1_1", 0.0), 70_010.0);
+        assert!(glow_live(&state.button_glow["pad_1_1"], 70_079.0));
+        assert!(!glow_live(&state.button_glow["pad_1_1"], 70_080.0));
+    }
+
+    #[test]
+    fn knob_values_reach_the_knob_drawn_at_their_skin_position() {
+        // Every knob gets a unique x, so the slot the parser (and therefore
+        // draw_moving) uses for a band can be looked up by position.
+        let model = parse_skin_model(&serde_json::json!({
+            "knobs": {
+                "L": {"filter": [10, 0], "low": [11, 0], "mid": [12, 0], "hi": [13, 0]},
+                "R": {"filter": [20, 0], "low": [21, 0], "mid": [22, 0], "hi": [23, 0]}
+            }
+        }));
+        // Deck 1 is on screen R, deck 2 on screen L.
+        for (deck, side, base_x) in [(1, 1usize, 20.0f32), (2, 0, 10.0)] {
+            for (control, offset, value) in
+                [("filter", 0.0f32, 0.1), ("eq_low", 1.0, 0.2), ("eq_mid", 2.0, 0.3), ("eq_hi", 3.0, 0.9)]
+            {
+                let mut state = PreviewState::new(HeadMode::Off);
+                state.set_skin_maps(&model);
+                let id = format!("{control}_{deck}");
+                state.handle_message(
+                    &serde_json::json!({"type": "ev", "id": id, "kind": "abs", "v": value}),
+                    1000.0,
+                );
+                let bands = model.knobs[side].as_ref().expect("knobs").bands;
+                let slot = bands
+                    .iter()
+                    .position(|p| *p == Some([base_x + offset, 0.0]))
+                    .expect("band position");
+                for band in 0..4 {
+                    let expected = if band == slot { value } else { 0.5 };
+                    assert_eq!(state.knob[side][band].tgt, expected, "{id} slot {band}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn jog_velocity_matches_overlay_js() {
+        let mut state = PreviewState::new(HeadMode::Off);
+        let ev = |v: f64| serde_json::json!({"type": "ev", "id": "jog_1", "kind": "rel", "v": v});
+        // First tick: delta = 0.06 rad over the assumed 16 ms.
+        state.handle_message(&ev(1.0), 1000.0);
+        approx(state.jog[1].angle, 0.06, 1e-12);
+        approx(state.jog[1].omega, 0.4 * (0.06 / 0.016), 1e-9);
+        // Next tick: -2 ticks over 20 ms, blended with the previous speed.
+        state.handle_message(&ev(-2.0), 1020.0);
+        approx(state.jog[1].angle, -0.06, 1e-12);
+        approx(state.jog[1].omega, 0.6 * 1.5 + 0.4 * (-0.12 / 0.020), 1e-9);
+        // The 60 rad/s limit applies to the speed in radians.
+        let mut fast = PreviewState::new(HeadMode::Off);
+        fast.handle_message(&ev(100.0), 1000.0);
+        approx(fast.jog[1].omega, 0.4 * 60.0, 1e-9);
+    }
+
+    #[test]
+    fn parse_skin_json_with_and_without_pads() {
+        let with_pads = serde_json::json!({
+            "canvas": [1600, 900],
+            "pads": {
+                "L": {"1": [552, 564], "8": [442, 522]},
+                "R": {"1": [1096, 640], "8": [986, 598]},
+                "size": [32, 18]
+            }
+        });
+        let model = parse_skin_model(&with_pads);
+        let pads = model.pads.as_ref().expect("pads present");
+        assert_eq!(pads.pos[0][0], Some([552.0, 564.0]));
+        assert_eq!(pads.pos[0][7], Some([442.0, 522.0]));
+        assert_eq!(pads.pos[1][0], Some([1096.0, 640.0]));
+        assert_eq!(pads.pos[1][7], Some([986.0, 598.0]));
+        assert_eq!(pads.pos[0][1], None);
+        assert_eq!(pads.size, [32.0, 18.0]);
+
+        let without = serde_json::json!({"canvas": [1600, 900]});
+        assert!(parse_skin_model(&without).pads.is_none());
+
+        // Malformed pads must be ignored without panicking.
+        for broken in [
+            serde_json::json!({"pads": "nope"}),
+            serde_json::json!({"pads": null}),
+            serde_json::json!({"pads": []}),
+        ] {
+            assert!(parse_skin_model(&broken).pads.is_none());
+        }
+        let partial = serde_json::json!({"pads": {"L": {"1": [1, 2], "3": [0]}, "R": null, "size": [1]}});
+        let model = parse_skin_model(&partial);
+        let pads = model.pads.expect("partial pads");
+        assert_eq!(pads.pos[0][0], Some([1.0, 2.0]));
+        assert_eq!(pads.pos[0][2], None);
+        assert_eq!(pads.pos[1], [None; 8]);
+        assert_eq!(pads.size, [32.0, 18.0]);
     }
 }

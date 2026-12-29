@@ -15,7 +15,7 @@ An OBS overlay for Windows: a Bongo Cat that DJs along with your **Pioneer DDJ-F
    - The background is already transparent: no custom CSS or chroma key.
 5. Closing the window quits the app. Minimized, the overlay keeps running.
 
-The cat reacts to: jog wheels (touch and turn, both decks), Play, Cue, EQ Hi/Mid/Low and Filter. It closes its eyes when the connection to the app is lost.
+The cat reacts to: jog wheels (touch and turn, both decks), the 8 pads of each deck, Play, Cue, EQ Hi/Mid/Low and Filter. It closes its eyes when the connection to the app is lost.
 
 **Language:** English by default. Use the **EN / VI** switch at the top right of the app or of `/setup`. The choice is remembered.
 

@@ -21,7 +21,7 @@ Cài đặt được lưu ở `%APPDATA%\BongoDJ\settings.json` (thứ tự ưu 
 
 **Cập nhật:** app tự kiểm tra bản mới khi mở. Có bản mới thì thẻ **Cập nhật** hiện lên đầu cột phải: bấm nút cài, app tải về, kiểm tra SHA-256, thay file exe rồi tự mở lại. Cài đặt được giữ nguyên.
 
-Mèo chỉ phản ứng với: jog (chạm / xoay, 2 deck), Play, Cue, EQ Hi/Mid/Low, Filter.
+Mèo chỉ phản ứng với: jog (chạm / xoay, 2 deck), 8 pad mỗi deck, Play, Cue, EQ Hi/Mid/Low, Filter.
 Khi mất kết nối với app, mèo nhắm mắt.
 
 ## Tuỳ chọn

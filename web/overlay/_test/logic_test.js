@@ -147,7 +147,7 @@ for (const [id, kind, v] of [
   ['xfader', 'abs', 0.3], ['hp_mix', 'abs', 0.2], ['vol_1', 'abs', 0.5], ['vol_2', 'abs', 0.5],
   ['tempo_1', 'abs', 0.4], ['trim_2', 'abs', 0.4], ['sync_1', 'btn', 1], ['shift_2', 'btn', 1],
   ['loop_in_1', 'btn', 1], ['reloop_2', 'btn', 1], ['cue_hp_1', 'btn', 1], ['padmode_2', 'btn', 1],
-  ['pad_1_3', 'btn', 1], ['pad_2_8', 'btn', 1], ['load_1', 'btn', 1], ['fx_on', 'btn', 1],
+  ['load_1', 'btn', 1], ['fx_on', 'btn', 1],
   ['fx_level', 'abs', 0.4], ['browse', 'rel', 2], ['browse_push', 'btn', 1],
 ]) {
   const s = fresh();
@@ -264,6 +264,137 @@ console.log('Play/Cue dedicated poses + missing-art fallback');
   at(s, 'cue_2', 'btn', 1, 1130);
   check('Cue uses cue, never jog', pose(s, 'L', 1130).pose === 'cue', pose(s, 'L', 1130));
   check('missing Cue art does not fall back to jog/up', P.assetChain('cue').length === 1 && P.assetChain('cue')[0] === 'cue');
+}
+
+/* ------------------------------------------------------------------ */
+console.log('WP14 pads: 8 pads, 2 decks, hold/release, min hold, jog priority');
+/* ------------------------------------------------------------------ */
+{
+  const parsed = P.parseControl('pad_2_5');
+  check('parseControl pad_2_5 keeps base/deck/pad',
+    parsed && parsed.base === 'pad' && parsed.deck === '2' && parsed.pad === 5, parsed);
+  check('CONTROL_TABLE maps pad onto the deck owner',
+    P.CONTROL_TABLE.pad && P.CONTROL_TABLE.pad.owner === 'deck', P.CONTROL_TABLE.pad);
+
+  let allPadsOk = true;
+  const bad = [];
+  for (let n = 1; n <= 8; n += 1) {
+    for (const [deck, side] of [['1', 'R'], ['2', 'L']]) {
+      const s = fresh();
+      const id = 'pad_' + deck + '_' + n;
+      const assigned = at(s, id, 'btn', 1, 1000);
+      const p = pose(s, side, 1000);
+      const other = side === 'L' ? 'R' : 'L';
+      const ok =
+        assigned === side &&
+        p.pose === 'pad_' + n &&
+        p.control === id &&
+        pose(s, other, 1000).pose === 'up';
+      if (!ok) {
+        allPadsOk = false;
+        bad.push({ id, side, assigned, pose: p, other: pose(s, other, 1000) });
+      }
+    }
+  }
+  check('all 8 pads on both decks -> pad_<n> on the deck side', allPadsOk, bad);
+
+  let chainsOk = true;
+  for (let n = 1; n <= 8; n += 1) {
+    const chain = P.assetChain('pad_' + n);
+    if (chain.length !== 1 || chain[0] !== 'pad_' + n) chainsOk = false;
+  }
+  check('missing pad art has no fallback for any of pad_1..pad_8', chainsOk);
+  check('pad_3 asset chain is exactly [pad_3]', JSON.stringify(P.assetChain('pad_3')) === JSON.stringify(['pad_3']), P.assetChain('pad_3'));
+}
+{
+  const s = fresh();
+  at(s, 'pad_1_2', 'btn', 1, 1000);
+  at(s, 'pad_1_5', 'btn', 1, 1010);
+  check('two held pads on one deck: last pressed wins the paw',
+    pose(s, 'R', 1010).pose === 'pad_5' && pose(s, 'R', 1010).control === 'pad_1_5', pose(s, 'R', 1010));
+  at(s, 'pad_1_5', 'btn', 0, 1020);
+  check('released pad stays visible during its 80 ms minimum hold', pose(s, 'R', 1089).pose === 'pad_5', pose(s, 'R', 1089));
+  check('releasing the latest pad returns to the still-held pad',
+    pose(s, 'R', 1090).pose === 'pad_2' && pose(s, 'R', 1090).control === 'pad_1_2', pose(s, 'R', 1090));
+  at(s, 'pad_1_2', 'btn', 0, 1090);
+  check('releasing the last pad leaves the paw up', pose(s, 'R', 1090).pose === 'up', pose(s, 'R', 1090));
+}
+{
+  const s = fresh();
+  at(s, 'pad_1_7', 'btn', 1, 2000);
+  at(s, 'pad_1_7', 'btn', 0, 2010);
+  check('short pad tap visible at 79 ms', pose(s, 'R', 2079).pose === 'pad_7', pose(s, 'R', 2079));
+  check('short pad tap gone at 80 ms', pose(s, 'R', 2080).pose === 'up', pose(s, 'R', 2080));
+}
+{
+  const s = fresh();
+  at(s, 'pad_1_1', 'btn', 1, 3000);
+  at(s, 'pad_2_8', 'btn', 1, 3000);
+  check('pads on both decks can be held at once',
+    pose(s, 'R', 3000).pose === 'pad_1' && pose(s, 'L', 3000).pose === 'pad_8',
+    { L: pose(s, 'L', 3000), R: pose(s, 'R', 3000) });
+}
+{
+  const s = fresh();
+  at(s, 'pad_1_3', 'btn', 1, 4000);
+  at(s, 'jog_touch_1', 'touch', 1, 4010);
+  at(s, 'jog_1', 'rel', 2, 4020);
+  check('jog touch still beats a held pad', pose(s, 'R', 4020).pose === 'scratch_a', pose(s, 'R', 4020));
+  at(s, 'jog_touch_1', 'touch', 0, 4030);
+  check('pad returns after the touch tail', pose(s, 'R', 4120).pose === 'pad_3', pose(s, 'R', 4120));
+}
+
+/* ------------------------------------------------------------------ */
+console.log('WP14 fixes: optional pad art, release order, glow MAX_PRESS');
+/* ------------------------------------------------------------------ */
+{
+  const A = require('../assets.js');
+  const optional = A.names().filter((n) => A.isOptionalAsset(n));
+  check('optional assets are exactly pad_glow + 16 pad paws',
+    optional.length === 17 && optional.includes('pad_glow') &&
+    optional.includes('paw_L_pad_1') && optional.includes('paw_R_pad_8'), optional);
+  check('other images stay required',
+    ['deck_base', 'btn_glow', 'paw_L_up', 'paw_R_play', 'paw_L_pad_9', 'pad_1'].every((n) => !A.isOptionalAsset(n)));
+}
+{
+  const s = fresh();
+  at(s, 'pad_1_2', 'btn', 1, 1000);
+  at(s, 'pad_1_5', 'btn', 1, 1010);
+  at(s, 'pad_1_2', 'btn', 0, 1020);
+  check('releasing the older pad inside 80 ms keeps the paw on pad 5',
+    pose(s, 'R', 1020).pose === 'pad_5' && pose(s, 'R', 1079).pose === 'pad_5' &&
+    pose(s, 'R', 2000).pose === 'pad_5', pose(s, 'R', 1020));
+}
+{
+  const s = fresh();
+  at(s, 'play_1', 'btn', 1, 1000);
+  at(s, 'cue_1', 'btn', 1, 1010);
+  at(s, 'play_1', 'btn', 0, 1020);
+  check('releasing Play does not pull the paw back from a held Cue', pose(s, 'R', 1020).pose === 'cue', pose(s, 'R', 1020));
+}
+{
+  const s = fresh();
+  at(s, 'jog_touch_1', 'touch', 1, 1000);
+  at(s, 'pad_1_3', 'btn', 1, 1010);
+  at(s, 'jog_touch_1', 'touch', 0, 1020);
+  check('released touch still holds 80 ms, then the newer pad shows',
+    pose(s, 'R', 1079).pose === 'jog' && pose(s, 'R', 1080).pose === 'pad_3', pose(s, 'R', 1080));
+}
+{
+  const glow = {};
+  P.setGlow(glow, 'pad_1_1', 1, 1000);
+  P.setGlow(glow, 'play_2', 1, 1000);
+  P.setGlow(glow, 'eq_hi_1', 1, 1000);
+  check('glow tracks only Play/Cue/pads', Object.keys(glow).sort().join() === 'pad_1_1,play_2', glow);
+  check('held glow stays on up to MAX_PRESS 60 s',
+    P.MAX_PRESS_MS === 60000 && P.glowLive(glow.pad_1_1, 61000) && P.glowLive(glow.play_2, 61000));
+  check('lost release: glow goes off after 60 s',
+    !P.glowLive(glow.pad_1_1, 61001) && !P.glowLive(glow.play_2, 61001));
+  P.setGlow(glow, 'pad_1_1', 1, 70000);
+  check('a new press relights a stale glow', P.glowLive(glow.pad_1_1, 70000));
+  P.setGlow(glow, 'pad_1_1', 0, 70010);
+  check('quick tap glow lasts 80 ms',
+    P.glowLive(glow.pad_1_1, 70079) && !P.glowLive(glow.pad_1_1, 70080));
 }
 
 /* ------------------------------------------------------------------ */

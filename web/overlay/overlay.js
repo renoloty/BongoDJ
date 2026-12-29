@@ -221,8 +221,11 @@
             });
           })
         ).then(function () {
-          if (miss.length && !allowMissing) {
-            throw new Error('missing skin images for ' + name + ': ' + miss.join(', '));
+          var required = miss.filter(function (asset) {
+            return !BongoAssets.isOptionalAsset(asset);
+          });
+          if (required.length && !allowMissing) {
+            throw new Error('missing skin images for ' + name + ': ' + required.join(', '));
           }
           return { name: name, raw: raw, json: merged, images: map, missing: miss };
         });
@@ -408,22 +411,6 @@
     bgStyle = resolved.style;
   }
 
-  function setButtonGlow(id, value, now) {
-    var m = /^(play|cue)_([12])$/.exec(id);
-    if (!m) return;
-    var down = value >= 0.5;
-    var item = buttonGlow[id];
-    if (down) {
-      if (!item || !item.down) item = { down: true, pressAt: now, until: Infinity };
-      item.down = true;
-      item.until = Infinity;
-      buttonGlow[id] = item;
-    } else if (item) {
-      item.down = false;
-      item.until = Math.max(now, item.pressAt + BongoPaw.MIN_BTN_HOLD_MS);
-    }
-  }
-
   function handleSnapshot(msg, now) {
     var controls = msg.controls && typeof msg.controls === 'object' ? msg.controls : {};
     buttonGlow = Object.create(null);
@@ -431,7 +418,7 @@
       var v = Number(controls[id]);
       if (!Number.isFinite(v)) return;
       routeValue(id, v, true);
-      setButtonGlow(id, v, now);
+      BongoPaw.setGlow(buttonGlow, id, v, now);
       if (/^play_[12]$/.test(id) && v >= 0.5) face.lastPlayAt[id.slice(5)] = now;
     });
     if (msg.settings && typeof msg.settings === 'object') {
@@ -455,7 +442,7 @@
     if (kind === 'btn' && /^play_[12]$/.test(id) && v >= 0.5) {
       face.lastPlayAt[id.slice(5)] = now;
     }
-    if (kind === 'btn') setButtonGlow(id, v, now);
+    if (kind === 'btn') BongoPaw.setGlow(buttonGlow, id, v, now);
 
     if (paws) BongoPaw.apply(paws, ev, now);
   }
@@ -767,21 +754,42 @@
     ctx.restore();
   }
 
+  function deckForSide(side) {
+    // Resolve the deck through deckOnScreen, just like the paw mapping.
+    return skin.deckOnScreen && skin.deckOnScreen['1'] === side ? '1' : '2';
+  }
+
   function drawButtons(ts) {
     var img = images.btn_glow;
-    if (!img || !skin.buttons) return;
-    ['L', 'R'].forEach(function (side) {
-      var spec = skin.buttons[side];
-      if (!spec) return;
-      ['play', 'cue'].forEach(function (kind) {
-        var pos = spec[kind];
-        if (!pos) return;
-        // Resolve the deck through deckOnScreen, just like the paw mapping.
-        var deck = skin.deckOnScreen && skin.deckOnScreen['1'] === side ? '1' : '2';
-        var item = buttonGlow[kind + '_' + deck];
-        if (!item || (!item.down && ts >= item.until)) return;
-        ctx.drawImage(img, (Number(pos[0]) || 0) - img.width / 2, (Number(pos[1]) || 0) - img.height / 2);
+    if (img && skin.buttons) {
+      ['L', 'R'].forEach(function (side) {
+        var spec = skin.buttons[side];
+        if (!spec) return;
+        ['play', 'cue'].forEach(function (kind) {
+          var pos = spec[kind];
+          if (!pos) return;
+          var item = buttonGlow[kind + '_' + deckForSide(side)];
+          if (!BongoPaw.glowLive(item, ts)) return;
+          ctx.drawImage(img, (Number(pos[0]) || 0) - img.width / 2, (Number(pos[1]) || 0) - img.height / 2);
+        });
       });
+    }
+
+    // WP14: every held pad glows. Missing pad_glow/pads is tolerated.
+    var padImg = images.pad_glow;
+    var pads = skin.pads;
+    if (!padImg || !pads || typeof pads !== 'object') return;
+    ['L', 'R'].forEach(function (side) {
+      var spec = pads[side];
+      if (!spec || typeof spec !== 'object') return;
+      var deck = deckForSide(side);
+      for (var n = 1; n <= 8; n += 1) {
+        var pos = spec[String(n)];
+        if (!pos) continue;
+        var item = buttonGlow['pad_' + deck + '_' + n];
+        if (!BongoPaw.glowLive(item, ts)) continue;
+        ctx.drawImage(padImg, (Number(pos[0]) || 0) - padImg.width / 2, (Number(pos[1]) || 0) - padImg.height / 2);
+      }
     });
   }
 
@@ -809,7 +817,7 @@
       var p = BongoPaw.poseFor(paws, side, ts);
       var resolved = resolvePaw(side, p.pose);
       var heldFallback = false;
-      if (!resolved && (p.pose === 'play' || p.pose === 'cue')) {
+      if (!resolved && (p.pose === 'play' || p.pose === 'cue' || /^pad_[1-8]$/.test(p.pose))) {
         resolved = lastPawRender[side] || resolvePaw(side, 'up');
         heldFallback = true;
       }

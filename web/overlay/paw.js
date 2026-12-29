@@ -13,10 +13,11 @@
  *   - jog touch > held button > recently moved abs/rel > up
  *   - buttons/touch hold until release (80 ms minimum); abs/rel hold for
  *     250 ms after their last event
+ *   - Play/Cue and the 8 pads use dedicated poses with no asset fallback;
+ *     while their art is missing the renderer keeps the last visible paw
  *
  * CONTROL_TABLE below is deliberately the single place where a control is
- * mapped to a pose.  When the art gains pad/playcue/tempo poses, only this
- * table has to change.
+ * mapped to a pose.  Pads use the dynamic pose pad_<1..8>.
  */
 
 (function (root, factory) {
@@ -43,13 +44,15 @@
    * offset: knob pose is drawn at MID; 'hi'/'low' shift the whole paw by
    *         skin.paws[side].knobOffset.hi|low
    */
-  // Simplified per user (2026-12-09): the cat only reacts to jog (touch /
-  // rotate, both decks), Play, Cue, EQ Hi/Mid/Low and Filter. Every other
-  // control ID is ignored on purpose.
+  // Simplified per user (2026-12-09; pads added in WP14): the cat only
+  // reacts to jog (touch / rotate, both decks), Play, Cue, the 8 pads,
+  // EQ Hi/Mid/Low and Filter. Every other control ID is ignored on purpose.
   var CONTROL_TABLE = {
     // deck controls
     play: { owner: 'deck', pose: 'play' },
     cue: { owner: 'deck', pose: 'cue' },
+    // dynamic pose: pad_<M> derived from the parsed pad number
+    pad: { owner: 'deck', pose: 'pad' },
     jog_touch: { owner: 'deck', pose: 'jog' },
     jog: { owner: 'deck', pose: 'jog' },
     jog_edge: { owner: 'deck', pose: 'jog' },
@@ -114,13 +117,18 @@
     };
   }
 
+  function poseForParsed(parsed, info) {
+    if (parsed && parsed.base === 'pad' && parsed.pad) return 'pad_' + parsed.pad;
+    return info.pose;
+  }
+
   function newRecord(parsed, info, kind, now, seq) {
     return {
       id: parsed.id,
       base: parsed.base,
       deck: parsed.deck,
       kind: kind,
-      pose: info.pose,
+      pose: poseForParsed(parsed, info),
       offset: info.offset || null,
       down: false,
       pressAt: now,
@@ -298,16 +306,17 @@
         rec.lastAt = t;
         rec.seq = seq;
         rec.value = value;
-        rec.pose = info.pose;
+        rec.pose = poseForParsed(parsed, info);
         rec.offset = info.offset || null;
         rec.alt = 0;
         rec.scratch = null;
         paw.records.set(ev.id, rec);
       } else if (rec && rec.kind === kind) {
+        // A release keeps the record's press `seq`: letting go of an older
+        // button must not pull the paw back from a newer one still held.
         rec.down = false;
         rec.value = value;
         rec.lastAt = t;
-        rec.seq = seq;
         rec.scratch = null;
         rec.expiry = Math.max(t, rec.pressAt + MIN_BTN_HOLD_MS);
       }
@@ -359,13 +368,36 @@
     return side;
   }
 
-  /** Asset fallback order. Play/Cue deliberately have no fallback: if their
-   * art is absent the renderer keeps the last visible paw instead of moving
-   * it to the jog (or snapping it up). */
+  /** Asset fallback order. Play/Cue and pad_1..pad_8 deliberately have no
+   * fallback: if their art is absent the renderer keeps the last visible paw
+   * instead of moving it to the jog (or snapping it up). */
   function assetChain(pose) {
     if (pose === 'scratch_a' || pose === 'scratch_b') return [pose, 'jog', 'up'];
     if (pose === 'play' || pose === 'cue') return [pose];
+    if (/^pad_[1-8]$/.test(pose)) return [pose];
     return [pose, 'up'];
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* button glow (Play/Cue and pads)                                     */
+  /* ------------------------------------------------------------------ */
+
+  /** Record a press/release in `glow` (id -> item). Other ids are ignored. */
+  function setGlow(glow, id, value, now) {
+    if (!/^(play|cue)_[12]$/.test(id) && !/^pad_[12]_[1-8]$/.test(id)) return;
+    var item = glow[id];
+    if (value >= 0.5) {
+      glow[id] = { down: true, pressAt: now, until: Infinity };
+    } else if (item) {
+      item.down = false;
+      item.until = Math.max(now, item.pressAt + MIN_BTN_HOLD_MS);
+    }
+  }
+
+  /** Same safety net as the paws: a lost release stops glowing eventually. */
+  function glowLive(item, now) {
+    if (!item) return false;
+    return item.down ? now - item.pressAt <= MAX_PRESS_MS : now < item.until;
   }
 
   /* ------------------------------------------------------------------ */
@@ -424,7 +456,10 @@
     AXIS_HOLD_MS: AXIS_HOLD_MS,
     KNOB_TOGGLE_DELTA: KNOB_TOGGLE_DELTA,
     SCRATCH_MEMORY_MS: SCRATCH_MEMORY_MS,
+    MAX_PRESS_MS: MAX_PRESS_MS,
     CONTROL_TABLE: CONTROL_TABLE,
+    setGlow: setGlow,
+    glowLive: glowLive,
     parseControl: parseControl,
     assetChain: assetChain,
     createState: createState,

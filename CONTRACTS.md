@@ -43,7 +43,7 @@ Helper giữ `settings` trong bộ nhớ (mất khi tắt app). Cờ `--white` c
 `play_N cue_N sync_N shift_N loop_in_N loop_out_N reloop_N cue_hp_N padmode_N jog_touch_N jog_N jog_edge_N tempo_N trim_N eq_hi_N eq_mid_N eq_low_N filter_N vol_N pad_N_1..pad_N_8 load_N` (N = 1|2) ·
 `xfader hp_mix fx_level fx_on fx_select fx_prev fx_next browse browse_push`
 
-Helper phát mọi control. Overlay chỉ dùng: `play cue jog_touch jog jog_edge eq_hi eq_mid eq_low filter` (bảng `CONTROL_TABLE` trong `web/overlay/paw.js`). Cap fader/crossfader vẫn chạy theo `vol_N`/`xfader`.
+Helper phát mọi control. Overlay chỉ dùng: `play cue pad jog_touch jog jog_edge eq_hi eq_mid eq_low filter` (bảng `CONTROL_TABLE` trong `web/overlay/paw.js`). Cap fader/crossfader vẫn chạy theo `vol_N`/`xfader`.
 
 ## 3. `skins/<name>/skin.json`
 
@@ -106,3 +106,10 @@ Nhân vật có sẵn (id cố định, đúng thứ tự): `default` (Bongo Cat
 - **Cập nhật:** app đọc `https://api.github.com/repos/renoloty/BongoDJ/releases/latest` (không đăng nhập nên repo phải **public**). Release phải có tag `vX.Y.Z` lớn hơn bản đang chạy, không phải pre-release, và có file tên đúng `bongodj.exe`. Kiểm tra kích thước + SHA-256 (`digest`) trước khi thay exe; sai thì giữ nguyên bản cũ.
 - `--after-update` (ẩn): bản mới tự được mở với cờ này sau khi cập nhật, chờ cổng tối đa 10 s.
 - **Cửa sổ** không có thanh tiêu đề của Windows: header kéo cửa sổ, double-click để phóng to/khôi phục, có nút thu nhỏ/phóng to/đóng; kéo cạnh hoặc góc để đổi kích thước (`helper/src/gui/window.rs`).
+
+## 8. Pad (WP14, 2026-12-24)
+
+- Overlay và app dùng thêm control `pad_N_1..pad_N_8` (`kind: btn`), mọi `mode`/`shift` đều phản ứng như nhau. Chân của deck đó dùng pose `pad_1`..`pad_8`, cùng quy tắc ưu tiên/giữ như Play/Cue. Nhiều pad giữ cùng lúc: mọi pad đang giữ đều sáng, chân ở pad bấm sau cùng.
+- **Ảnh:** `paw_{L,R}_pad_{1..8}` (full canvas), `pad_glow` (sprite nhỏ, tâm ảnh = tâm pad, nằm trong nhóm sprite `MOVING`). Thiếu ảnh pose thì chân **giữ nguyên** như Play/Cue, pad vẫn sáng. Thiếu `pad_glow` thì không vẽ sáng.
+- **skin.json:** `"pads": {"L": {"1":[x,y], …, "8":[x,y]}, "R": {…}, "size":[40,23]}`. Skin thiếu `pads` vẫn chạy như cũ. `pad_glow` vẽ trong layer `@buttons`.
+- Pad 1–4 là hàng xa mèo (sát đĩa), 5–8 là hàng sát mèo; pad 1 và 5 nằm bên **phải màn hình** (bên trái của DJ, cạnh nút Cue).

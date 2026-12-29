@@ -37,7 +37,7 @@
   ];
 
   // Small sprites whose centre is the pivot.
-  var MOVING = ['jog_platter', 'knob_cap', 'fader_cap', 'xfader_cap', 'btn_glow'];
+  var MOVING = ['jog_platter', 'knob_cap', 'fader_cap', 'xfader_cap', 'btn_glow', 'pad_glow'];
 
   var PAW_SIDES = ['L', 'R'];
   var PAW_POSES = [
@@ -57,6 +57,16 @@
     'knob_hi',
     'fader',
     'xfader',
+    // WP14: dedicated pad poses (no fallback; renderer keeps the previous paw
+    // when the image is absent)
+    'pad_1',
+    'pad_2',
+    'pad_3',
+    'pad_4',
+    'pad_5',
+    'pad_6',
+    'pad_7',
+    'pad_8',
   ];
 
   function names() {
@@ -67,6 +77,11 @@
       }
     }
     return out;
+  }
+
+  /** WP14 pad art: a skin still loads when these images are absent. */
+  function isOptionalAsset(name) {
+    return name === 'pad_glow' || /^paw_[LR]_pad_[1-8]$/.test(name);
   }
 
   function isValidSkinName(value) {
@@ -159,6 +174,7 @@
     MOVING: MOVING,
     PAW_SIDES: PAW_SIDES,
     PAW_POSES: PAW_POSES,
+    isOptionalAsset: isOptionalAsset,
     isValidSkinName: isValidSkinName,
     parseSkinPin: parseSkinPin,
     skinFrom: skinFrom,

@@ -29,7 +29,23 @@
     "paw_R_knob_a",
     "paw_L_knob_b",
     "paw_R_knob_b",
-    "bg_white_sticker"
+    "bg_white_sticker",
+    "paw_L_pad_1",
+    "paw_L_pad_2",
+    "paw_L_pad_3",
+    "paw_L_pad_4",
+    "paw_L_pad_5",
+    "paw_L_pad_6",
+    "paw_L_pad_7",
+    "paw_L_pad_8",
+    "paw_R_pad_1",
+    "paw_R_pad_2",
+    "paw_R_pad_3",
+    "paw_R_pad_4",
+    "paw_R_pad_5",
+    "paw_R_pad_6",
+    "paw_R_pad_7",
+    "paw_R_pad_8"
   ],
   "head": {
     "pivot": [
